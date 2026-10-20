@@ -1,0 +1,82 @@
+#!/opt/conda/envs/env/bin/python
+"""
+Minimal stand-in for `gsutil cp` used by HLAthena's predict_docker.bash.
+
+The upstream image authenticates to gs://msmodels with a service-account key that has been revoked.
+
+The bucket is publicly readable over HTTPS, so this shim
+downloads from https://storage.googleapis.com instead.
+"""
+import json
+import os
+import shutil
+import sys
+import tempfile
+import urllib.parse
+import urllib.request
+
+BASE = os.environ.get('HLATHENA_MODELS_URL', 'https://storage.googleapis.com')
+
+
+def _download(bucket, key, dest):
+    if os.path.exists(dest) and os.path.getsize(dest) > 0:
+        return
+
+    os.makedirs(os.path.dirname(dest) or '.', exist_ok=True)
+    url = '{}/{}/{}'.format(BASE, bucket, urllib.parse.quote(key))
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest) or '.')
+    try:
+        with urllib.request.urlopen(url) as r, os.fdopen(fd, 'wb') as out:
+            shutil.copyfileobj(r, out)
+        os.replace(tmp, dest)
+    except Exception:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def _list(bucket, prefix):
+    token = None
+    while True:
+        q = {'prefix': prefix, 'fields': 'nextPageToken,items(name)'}
+        if token:
+            q['pageToken'] = token
+        url = '{}/storage/v1/b/{}/o?{}'.format(BASE, bucket, urllib.parse.urlencode(q))
+        with urllib.request.urlopen(url) as r:
+            d = json.loads(r.read().decode('utf-8'))
+        for it in d.get('items', []):
+            if not it['name'].endswith('/'):
+                yield it['name']
+        token = d.get('nextPageToken')
+        if not token:
+            return
+
+
+def main(argv):
+    args = [a for a in argv if a not in ('-m', '-r', '-q')]
+    if not args or args[0] != 'cp' or len(args) != 3:
+        sys.stderr.write('gsutil shim: unsupported arguments: {}\n'.format(' '.join(argv)))
+        return 1
+
+    src, dest = args[1], args[2]
+    if not src.startswith('gs://'):
+        sys.stderr.write('gsutil shim: source must be gs://: {}\n'.format(src))
+        return 1
+
+    bucket, _, key = src[len('gs://'):].partition('/')
+    if key.endswith('/'):
+        # Recursive copy: gs://b/a/b/ DEST -> DEST/b/<rest>
+        dirname = key.rstrip('/').split('/')[-1]
+        for name in _list(bucket, key):
+            rel = name[len(key):]
+            _download(bucket, name, os.path.join(dest, dirname, rel))
+    else:
+        if os.path.isdir(dest) or dest.endswith('/'):
+            dest = os.path.join(dest, os.path.basename(key))
+        _download(bucket, key, dest)
+
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

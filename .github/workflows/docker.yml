@@ -39,12 +39,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.PAT }}
           
+      # MHCflurry + HLAthena
+      - name: Build for testing
+        uses: docker/build-push-action@v6.10.0
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64
+          pull: true
+          load: true
+          build-args: |
+            HLATHENA_PREFETCH_ALLELES=A0201 B0702
+          tags: antigenfinder:test
+
+      - name: Run predictor integration tests in the image
+        run: |
+          docker run --rm -v "$PWD/test:/work/test:ro" -w /work --entrypoint /opt/antigenfinder/bin/python antigenfinder:test \
+            -m unittest -v test/test_predictors_integration.py test/test_epitope_prediction.py
+
       - name: Build and push
         id: docker_build
         uses: docker/build-push-action@v6.10.0
         with:
           context: .
           file: ./Dockerfile
+          platforms: linux/amd64
           pull: true
           push: true
           tags: ghcr.io/bimberlab/antigenfinder:nightly,ghcr.io/bimberlab/antigenfinder:latest

@@ -1,6 +1,7 @@
 import argparse
 import sys
 import logging
+import os
 from importlib.metadata import version as get_version
 
 from antigenfinder.parse_vcf import process_vcf
@@ -36,7 +37,27 @@ def build_parser():
     process_vcf_parser.add_argument('--cache-dir', help='The path where the parsed GTF/FASTA output read or created.', type=str, required=False)
     process_vcf_parser.add_argument('--skip-processing-if-cached', help='An optional flag to skip re-processing. If the GFF DB exists in --cache-dir, it will be re-used, instead of re-processing the GTF, ', action="store_true", default=False, required=False)
 
+    predict_parser = subparsers.add_parser('predict-epitopes', help='Run MHC class I predictors on mutant peptides from process-vcf output.')
+    predict_parser.add_argument('--input', help='The process-vcf output TSV.', type=str, required=True)
+    predict_parser.add_argument('--alleles', help='Comma-separated alleles, e.g. HLA-A*02:01,HLA-B*07:02. May also be a file with one allele per line.', type=str, required=True)
+    predict_parser.add_argument('--predictors', help='Comma-separated predictors to run.', type=str, default='netmhcpan,mhcflurry,hlathena')
+    predict_parser.add_argument('--lengths', help='Comma-separated peptide lengths.', type=str, default='8,9,10,11')
+    predict_parser.add_argument('--output-prefix', help='Outputs are written to <prefix>.<tool>.tsv, <prefix>.merged.tsv and <prefix>.peptides.tsv.', type=str, required=True)
+    predict_parser.add_argument('--skip-unavailable', help='Skip predictors that are not installed, instead of failing.', action='store_true', default=False)
+    predict_parser.add_argument('--netmhcpan-path', help='Path to the netMHCpan executable. Defaults to $ANTIGENFINDER_NETMHCPAN, then PATH.', type=str, required=False)
+    predict_parser.add_argument('--mhcflurry-path', help='Path to mhcflurry-predict. Defaults to $ANTIGENFINDER_MHCFLURRY, then PATH.', type=str, required=False)
+    predict_parser.add_argument('--hlathena-path', help='Path to the HLAthena predict script or wrapper. Defaults to $ANTIGENFINDER_HLATHENA, then hlathena-predict on PATH.', type=str, required=False)
+    predict_parser.add_argument('--work-dir', help='Parent directory for temporary files.', type=str, required=False)
+
     return parser
+
+
+def _read_alleles(value: str) -> list[str]:
+    if os.path.isfile(value):
+        with open(value) as f:
+            return [line.strip() for line in f if line.strip() and not line.startswith('#')]
+
+    return [value]
 
 
 def main(argv=None):
@@ -64,6 +85,23 @@ def main(argv=None):
     elif args.subcommand == 'process-vcf':
         tc = TranscriptCache(gff_file = args.gtf_file, fasta_file = args.fasta_file, cache_dir = args.cache_dir, skip_if_exists = args.skip_processing_if_cached)
         process_vcf(vcf_file = args.vcf_file, source_sample = args.source_sample, transcript_cache = tc, aa_flank_window = args.aa_flank_window, output_file=args.output_file)
+        return 0
+
+    elif args.subcommand == 'predict-epitopes':
+        from antigenfinder.epitopes import predict_epitopes
+        from antigenfinder.epitopes.alleles import parse_alleles
+        from antigenfinder.epitopes.peptides import read_process_vcf_output
+
+        predict_epitopes(
+            input_df=read_process_vcf_output(args.input),
+            alleles=parse_alleles(_read_alleles(args.alleles)),
+            predictors=[p.strip().lower() for p in args.predictors.split(',') if p.strip()],
+            output_prefix=args.output_prefix,
+            lengths=[int(x) for x in args.lengths.split(',') if x.strip()],
+            executables={'netmhcpan': args.netmhcpan_path, 'mhcflurry': args.mhcflurry_path, 'hlathena': args.hlathena_path},
+            skip_unavailable=args.skip_unavailable,
+            workdir=args.work_dir,
+        )
         return 0
 
     else:

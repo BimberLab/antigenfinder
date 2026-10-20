@@ -137,3 +137,9 @@ aligner
 .idea/*
 
 test/data/local_cache*
+# Licensed third-party archives shouldn't be checked in 
+vendor/*
+!vendor/README.md
+
+# Test fixtures are tracked even though *.tsv is ignored above
+!test/data/**/*.tsv
