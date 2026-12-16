@@ -47,7 +47,9 @@ python -m antigenfinder predict-epitopes \
 ```
 This writes a table for each predictor, a merged table, and a table mapping peptides back to variants. The '--alleles' argument also accepts a file with one allele per line.
 
-The selected predictors must be installed and available on PATH. The Docker image includes MHCflurry and HLAthena; netMHCpan requires a separate licensed installation. Use '--skip-unavailable' to skip predictors that are not installed.
+The selected predictors must be installed and available on PATH. Use '--skip-unavailable' to skip predictors that are not installed.
+
+The Docker image (ghcr.io/bimberlab/antigenfinder:latest) includes MHCflurry and all 95 allele-specific HLAthena models. The 'nightly' image includes allele-specific models for A0201 and B0702 only. netMHCpan requires a separate licensed installation.
 
 ## Processing of Variants:
 The tool follows the following logic:

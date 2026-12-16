@@ -13,7 +13,10 @@ DEST=${DEST_DIR}/predict.bash
 mkdir -p ${DEST_DIR}/bin
 install -m 755 "$(dirname "$0")/gsutil" ${DEST_DIR}/bin/gsutil
 
+# Only skip extraction for complete, preloaded alleles. Runtime downloads still
+# need the launcher's per-length handling for alleles outside the image.
 sed \
+    -e 's|\[ ! -f ${models_dir}/${models_path}${allele}.tar.gz \]|[ ! -f "${models_dir}/${allele}.prefetched" ]|' \
     -e "s#^models_dir='/models/'#hlathena_models_root=\"\${HLATHENA_MODELS_DIR:-/opt/hlathena-models}\"\nmodels_dir=\"\${hlathena_models_root}/models/\"#" \
     -e "s#^models_linear_dir='/models/models_linear/'#models_linear_dir=\"\${models_dir}models_linear/\"#" \
     -e "s#^models_ecdf_dir='/models/ecdf/'#models_ecdf_dir=\"\${models_dir}ecdf/\"#" \
@@ -38,7 +41,7 @@ fi
 chmod 755 ${DEST}
 
 # Fail the build if upstream changed in a way that breaks our patch
-for pattern in "hlathena_models_root=" "panmodels_ecdf_dir=\"\${panmodels_dir}ecdf/\"" "${DEST_DIR}/bin:" "/opt/conda/envs/env/bin/python /predict"; do
+for pattern in '${allele}.prefetched' "hlathena_models_root=" "panmodels_ecdf_dir=\"\${panmodels_dir}ecdf/\"" "${DEST_DIR}/bin:" "/opt/conda/envs/env/bin/python /predict"; do
     if ! grep -qF "${pattern}" ${DEST}; then
         echo "patch_hlathena.sh: expected pattern not found after patching: ${pattern}" >&2
         exit 1
