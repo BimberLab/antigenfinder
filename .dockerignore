@@ -1,0 +1,5 @@
+.git
+.github
+**/__pycache__
+*.egg-info
+test/data/test.vcf.gz*

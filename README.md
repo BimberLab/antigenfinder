@@ -35,6 +35,22 @@ python -m antigenfinder process-vcf \
 
 ```
 
+## Epitope Prediction
+
+You can optionally run 'predict-epitopes' on the 'process-vcf' output to predict MHC class I binding for AA peptides containing variant changes. The tool supports netMHCpan, MHCflurry and HLAthena.
+```
+python -m antigenfinder predict-epitopes \
+    --input /path/to/myOutput.txt \
+    --alleles 'HLA-A*02:01,HLA-B*07:02' \
+    --predictors netmhcpan,mhcflurry,hlathena \
+    --output-prefix /path/to/out/Sample1
+```
+This writes a table for each predictor, a merged table, and a table mapping peptides back to variants. The '--alleles' argument also accepts a file with one allele per line.
+
+The selected predictors must be installed and available on PATH. Use '--skip-unavailable' to skip predictors that are not installed.
+
+The Docker image (ghcr.io/bimberlab/antigenfinder:latest) includes MHCflurry and all 95 allele-specific HLAthena models. The 'nightly' image includes allele-specific models for A0201 and B0702 only. netMHCpan requires a separate licensed installation.
+
 ## Processing of Variants:
 The tool follows the following logic:
 - For each position, it will compare the variants in the --source-sample all other samples in the VCF. If you want to perform a pairwise contrast, only include two samples in the VCF.

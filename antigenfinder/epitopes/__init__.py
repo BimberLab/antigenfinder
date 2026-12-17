@@ -1,0 +1,1 @@
+from antigenfinder.epitopes.pipeline import predict_epitopes, merge_predictions

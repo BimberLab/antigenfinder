@@ -1,0 +1,106 @@
+#!/opt/conda/envs/env/bin/python
+"""
+Minimal stand-in for `gsutil cp` used by HLAthena's predict_docker.bash.
+
+The upstream image authenticates to gs://msmodels with a service-account key that has been revoked.
+
+The bucket is publicly readable over HTTPS, so this shim
+downloads from https://storage.googleapis.com instead.
+"""
+import http.client
+import json
+import os
+import shutil
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+
+BASE = os.environ.get('HLATHENA_MODELS_URL', 'https://storage.googleapis.com')
+
+
+def _download(bucket, key, dest):
+    if os.path.exists(dest) and os.path.getsize(dest) > 0:
+        return
+
+    os.makedirs(os.path.dirname(dest) or '.', exist_ok=True)
+    url = '{}/{}/{}'.format(BASE, bucket, urllib.parse.quote(key))
+    # A release fetches hundreds of files. Retry individual interrupted transfers.
+    for attempt in range(3):
+        try:
+            _fetch(url, dest)
+            return
+        except (OSError, http.client.HTTPException):
+            if attempt == 2:
+                raise
+            time.sleep(2 ** attempt)
+
+
+def _fetch(url, dest):
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest) or '.')
+    try:
+        with os.fdopen(fd, 'wb') as out, urllib.request.urlopen(url, timeout=90) as r:
+            shutil.copyfileobj(r, out)
+            if r.length or not out.tell():
+                raise IOError('Incomplete download: {}'.format(url))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dest)
+    except Exception:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def _list(bucket, prefix):
+    token = None
+    while True:
+        q = {'prefix': prefix, 'fields': 'nextPageToken,items(name)'}
+        if token:
+            q['pageToken'] = token
+        url = '{}/storage/v1/b/{}/o?{}'.format(BASE, bucket, urllib.parse.urlencode(q))
+        with urllib.request.urlopen(url) as r:
+            d = json.loads(r.read().decode('utf-8'))
+        for it in d.get('items', []):
+            if not it['name'].endswith('/'):
+                yield it['name']
+        token = d.get('nextPageToken')
+        if not token:
+            return
+
+
+def main(argv):
+    args = [a for a in argv if a not in ('-m', '-r', '-q')]
+    if not args or args[0] != 'cp' or len(args) != 3:
+        sys.stderr.write('gsutil shim: unsupported arguments: {}\n'.format(' '.join(argv)))
+        return 1
+
+    src, dest = args[1], args[2]
+    if not src.startswith('gs://'):
+        sys.stderr.write('gsutil shim: source must be gs://: {}\n'.format(src))
+        return 1
+
+    bucket, _, key = src[len('gs://'):].partition('/')
+    if key.endswith('/'):
+        # Recursive copy: gs://b/a/b/ DEST -> DEST/b/<rest>
+        dirname = key.rstrip('/').split('/')[-1]
+        # The upstream launcher requests this directory even on offline runs.
+        marker = os.path.join(dest, dirname, '.complete')
+        if os.path.isfile(marker):
+            return 0
+        for name in _list(bucket, key):
+            rel = name[len(key):]
+            _download(bucket, name, os.path.join(dest, dirname, rel))
+        # Only mark the directory after all downloads have succeeded.
+        with open(marker, 'w'):
+            pass
+    else:
+        if os.path.isdir(dest) or dest.endswith('/'):
+            dest = os.path.join(dest, os.path.basename(key))
+        _download(bucket, key, dest)
+
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
